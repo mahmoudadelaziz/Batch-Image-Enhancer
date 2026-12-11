@@ -1,9 +1,11 @@
 # Command-line entry point: parses arguments and runs the enhancement pipeline.
 import argparse
+import os
+import sys
 from typing import List, Tuple
 
-from util_fns.input_loader import iter_images_from_directory
-from util_fns.output_saver import save_output_image
+from util_fns.input_loader import find_image_files, load_image
+from util_fns.output_saver import OUTPUT_FORMATS, output_path, save_image
 from util_fns.pipeline import (FLAG_ATTRIBUTES, STEP_NAMES, build_pipeline,
                                flag_selected_steps, is_enabled)
 from util_fns.reduce_noise import DENOISE_METHODS
@@ -27,6 +29,13 @@ def positive_int(value: str) -> int:
     number = int(value)
     if number < 1:
         raise argparse.ArgumentTypeError(f"{value} must be at least 1")
+    return number
+
+
+def quality_value(value: str) -> int:
+    number = int(value)
+    if not 1 <= number <= 100:
+        raise argparse.ArgumentTypeError(f"{value} must be between 1 and 100")
     return number
 
 
@@ -113,6 +122,16 @@ def build_parser() -> argparse.ArgumentParser:
                           "'resize,denoise,clahe,sharpen'. Replaces the "
                           "on/off flags above; a step may appear twice.")
 
+    output = parser.add_argument_group("input and output")
+    output.add_argument("-r", "--recursive", action="store_true",
+                        help="Also process images in subfolders; the output "
+                        "keeps the same folder structure.")
+    output.add_argument("--format", choices=OUTPUT_FORMATS,
+                        help="Save in this format instead of the original one.")
+    output.add_argument("--quality", type=quality_value, metavar="1-100",
+                        help="JPEG/WebP quality; lower means smaller files. "
+                        "Default: OpenCV's (95 for JPEG, 100 for WebP).")
+
     parser.add_argument("SourceDirectory", type=str,
                         help="The source directory containing the input images.")
     parser.add_argument("OutputDirectory", type=str,
@@ -153,26 +172,54 @@ def main() -> None:
     except ValueError as error:
         parser.error(str(error))
 
+    if not os.path.isdir(args.SourceDirectory):
+        sys.exit(f"Error: source directory '{args.SourceDirectory}' not found")
+    if args.quality is not None and (args.format or "jpg") not in ("jpg", "webp"):
+        print("Note: --quality only affects JPEG and WebP files.")
+
+    files = find_image_files(args.SourceDirectory, args.recursive,
+                             exclude=args.OutputDirectory)
     print("Steps: " + " -> ".join(names))
+    print(f"Found {len(files)} image(s) in '{args.SourceDirectory}'.")
 
     # Process one image at a time: load -> enhance -> save, to keep memory low.
-    count = failed = 0
-    for filename, image in iter_images_from_directory(args.SourceDirectory):
+    saved = skipped = 0
+    used_paths = set()
+    for relative_path in files:
+        destination = output_path(relative_path, args.OutputDirectory, args.format)
+        # e.g. photo.png and photo.jpg would both become enhanced_photo.webp
+        if destination in used_paths:
+            print(f"Skipped {relative_path}: another image already saves "
+                  f"to {destination}")
+            skipped += 1
+            continue
+        used_paths.add(destination)
+
+        image = load_image(os.path.join(args.SourceDirectory, relative_path))
+        if image is None:
+            print(f"Skipped {relative_path}: could not read it "
+                  "(it might be corrupted)")
+            skipped += 1
+            continue
         try:
             for step in pipeline:
                 image = step(image)  # each step builds on the previous result
         except ValueError as error:
             # One bad image (e.g. smaller than the crop box) shouldn't
             # stop the whole batch.
-            print(f"Skipped {filename}: {error}")
-            failed += 1
+            print(f"Skipped {relative_path}: {error}")
+            skipped += 1
             continue
-        save_output_image(filename, image, args.OutputDirectory)
-        count += 1
+        if not save_image(destination, image, args.quality):
+            print(f"Skipped {relative_path}: could not write {destination}")
+            skipped += 1
+            continue
+        saved += 1
 
-    print(f"Done: {count} image(s) saved to '{args.OutputDirectory}'"
-          + (f", {failed} skipped." if failed else "."))
-
+    print(f"Done: {saved} image(s) saved to '{args.OutputDirectory}'"
+          + (f", {skipped} skipped." if skipped else "."))
+    if skipped:
+        sys.exit(1)
 
 if __name__ == "__main__":
     main()
