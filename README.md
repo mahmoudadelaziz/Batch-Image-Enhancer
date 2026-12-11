@@ -6,10 +6,12 @@ A simple Python command-line tool for applying image enhancement operations to e
 
 ## Features
 
-- **Noise Reduction** — Smooths out image noise using a Gaussian blur filter
-- **Brightness & Contrast Adjustment** — Boosts image clarity with configurable alpha/beta scaling via OpenCV
-- **Sharpening** — Enhances edges and fine detail using a 3×3 high-pass convolution kernel
-- **Batch Processing** — Processes all supported images in a directory at once
+- **Noise Reduction** — Gaussian blur (fast) or bilateral filter (keeps edges sharp)
+- **CLAHE Auto Contrast** — Lifts dark areas region by region without blowing out bright ones
+- **Brightness & Contrast Adjustment** — Linear `alpha * pixel + beta` scaling with configurable values
+- **Sharpening** — Unsharp mask with adjustable strength and radius
+- **Configurable** — Every filter setting can be changed from the command line
+- **Batch Processing** — Processes all supported images in a directory, one at a time to keep memory low
 - **Non-destructive Output** — Saves enhanced images with an `enhanced_` prefix to a separate output directory, leaving originals untouched
 
 ---
@@ -69,15 +71,31 @@ python main.py [OPTIONS] <SourceDirectory> <OutputDirectory>
 | `SourceDirectory`   | Path to the folder containing the input images   |
 | `OutputDirectory`   | Path to the folder where enhanced images are saved |
 
-### Options
+### Enhancements
 
-| Flag | Long form     | Description                                      |
-|------|---------------|--------------------------------------------------|
-| `-d`   | `--denoise`   | Reduce noise using Gaussian blur (5×5 kernel)    |
-| `-b`   | `--adjust-bc` | Adjust brightness (β=32.5) and contrast (α=1.25) |
-| `-s`   | `--sharpen`   | Sharpen edges using a 3×3 high-pass filter       |
+| Flag | Long form     | Description                                  |
+|------|---------------|----------------------------------------------|
+| `-d` | `--denoise`   | Reduce noise                                 |
+| `-c` | `--clahe`     | Automatically boost local contrast (CLAHE)   |
+| `-b` | `--adjust-bc` | Adjust brightness and contrast               |
+| `-s` | `--sharpen`   | Sharpen edges with an unsharp mask           |
 
-Flags can be combined freely. Selected enhancements are chained in a fixed order: **denoise → brightness/contrast → sharpen** (denoising last would blur away the sharpening). At least one flag is required.
+Flags can be combined freely. Selected enhancements are chained in a fixed order: **denoise → CLAHE → brightness/contrast → sharpen** (denoising after sharpening would blur the sharpening away). At least one flag is required.
+
+### Settings
+
+| Option             | Default    | Description                                              |
+|--------------------|------------|----------------------------------------------------------|
+| `--denoise-method` | `gaussian` | `gaussian` (fast) or `bilateral` (keeps edges sharp)     |
+| `--blur-kernel`    | `5`        | Denoise neighborhood size in pixels (odd number)         |
+| `--clip-limit`     | `2.0`      | CLAHE strength; higher values also amplify noise         |
+| `--tile-size`      | `8`        | CLAHE grid size (tiles per side)                         |
+| `--contrast`       | `1.25`     | Contrast multiplier (`1.0` = no change)                  |
+| `--brightness`     | `32.5`     | Brightness offset (`0` = no change)                      |
+| `--sharpen-amount` | `1.0`      | Sharpening strength (`0` = no change)                    |
+| `--sharpen-radius` | `1.0`      | Blur sigma used to find edges, in pixels                 |
+
+Run `python main.py -h` for the full list.
 
 ---
 
@@ -93,9 +111,14 @@ python main.py --sharpen ./input_images ./output_images
 python main.py --denoise --adjust-bc ./input_images ./output_images
 ```
 
-**Apply all three enhancements:**
+**Edge-preserving denoise, auto contrast, then gentle sharpening:**
 ```bash
-python main.py -d -b -s ./input_images ./output_images
+python main.py -d --denoise-method bilateral -c -s --sharpen-amount 0.6 ./input_images ./output_images
+```
+
+**Brighten without changing contrast:**
+```bash
+python main.py -b --contrast 1.0 --brightness 20 ./input_images ./output_images
 ```
 
 Enhanced images will be saved as `enhanced_<original_filename>` in the output directory. The output directory is created automatically if it doesn't exist.
@@ -110,8 +133,9 @@ Batch-Image-Enhancer/
 │   ├── input_loader.py         # Loads supported images from a directory
 │   ├── output_saver.py         # Saves processed images to the output directory
 │   ├── adjust_brightness.py    # Brightness and contrast adjustment
-│   ├── reduce_noise.py         # Gaussian blur noise reduction
-│   └── sharpen.py              # High-pass kernel sharpening
+│   ├── clahe.py                # CLAHE auto contrast
+│   ├── reduce_noise.py         # Gaussian / bilateral noise reduction
+│   └── sharpen.py              # Unsharp-mask sharpening
 ├── main.py                     # Entry point — argument parsing and pipeline orchestration
 ├── pyproject.toml
 ├── uv.lock

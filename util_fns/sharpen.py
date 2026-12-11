@@ -1,29 +1,29 @@
 import cv2
 import numpy as np
 
-def sharpen_image(image: np.ndarray) -> np.ndarray:
-    """
-    Sharpens an input image using a 2D convolution kernel.
 
-    This function applies a common 3x3 sharpening kernel to an image,
-    enhancing the edges and details by subtracting a blurred version of the
-    image from the original.
+def sharpen_image(image: np.ndarray,
+                  amount: float = 1.0,
+                  radius: float = 1.0) -> np.ndarray:
+    """
+    Sharpens an image with an unsharp mask.
+
+    A blurred copy is subtracted from the original to isolate the edges,
+    and those edges are added back scaled by `amount`:
+        output = image + amount * (image - blurred)
 
     Args:
-        image (np.ndarray): The input image as a NumPy array. 
-        Expected to be in a format readable by OpenCV (e.g., BGR).
+        image (np.ndarray): The input image (BGR).
+        amount (float): Sharpening strength. 0 means no change; 0.5-2 is typical.
+        radius (float): Gaussian blur sigma in pixels. Larger values
+            emphasize broader edges; smaller values emphasize fine detail.
 
     Returns:
-        np.ndarray: The sharpened image as a NumPy array.
+        np.ndarray: The sharpened image.
     """
-    # Define a 3x3 sharpening kernel (a high-pass filter)
-    kernel = np.array([[ 0, -1,  0],
-                       [-1,  5, -1],
-                       [ 0, -1,  0]], dtype=np.float32)
-    
-    # Apply the kernel to the image using 2D convolution.
-    # The ddepth argument of -1 means the output image will have the same
-    # depth (data type) as the input image.
-    sharpened_image = cv2.filter2D(src=image, ddepth=-1, kernel=kernel)
-
-    return sharpened_image
+    if radius <= 0:
+        raise ValueError("radius must be positive")
+    blurred = cv2.GaussianBlur(image, (0, 0), radius)
+    # addWeighted computes (1 + amount) * image - amount * blurred,
+    # and saturates the result to the 0-255 range.
+    return cv2.addWeighted(image, 1.0 + amount, blurred, -amount, 0)
