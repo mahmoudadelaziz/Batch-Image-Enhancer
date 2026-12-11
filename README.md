@@ -71,13 +71,13 @@ python main.py [OPTIONS] <SourceDirectory> <OutputDirectory>
 
 ### Options
 
-| Flag          | Long form                   | Description                                              |
-|---------------|-----------------------------|----------------------------------------------------------|
-| `-denoise`    | `--reduce_noise`            | Reduce noise using Gaussian blur (5×5 kernel)            |
-| `-adjustBC`   | `--fix_brightness_contrast` | Adjust brightness (β=32.5) and contrast (α=1.25)         |
-| `-sharpen`    | `--sharpen_image`           | Sharpen edges using a 3×3 high-pass filter               |
+| Flag | Long form     | Description                                      |
+|------|---------------|--------------------------------------------------|
+| `-d`   | `--denoise`   | Reduce noise using Gaussian blur (5×5 kernel)    |
+| `-b`   | `--adjust-bc` | Adjust brightness (β=32.5) and contrast (α=1.25) |
+| `-s`   | `--sharpen`   | Sharpen edges using a 3×3 high-pass filter       |
 
-Flags can be combined freely. If no enhancement flag is provided, no output is saved.
+Flags can be combined freely. Selected enhancements are chained in a fixed order: **denoise → brightness/contrast → sharpen** (denoising last would blur away the sharpening). At least one flag is required.
 
 ---
 
@@ -85,17 +85,17 @@ Flags can be combined freely. If no enhancement flag is provided, no output is s
 
 **Sharpen only:**
 ```bash
-python main.py -sharpen ./input_images ./output_images
+python main.py --sharpen ./input_images ./output_images
 ```
 
 **Denoise and adjust brightness/contrast:**
 ```bash
-python main.py -denoise -adjustBC ./input_images ./output_images
+python main.py --denoise --adjust-bc ./input_images ./output_images
 ```
 
 **Apply all three enhancements:**
 ```bash
-python main.py -denoise -adjustBC -sharpen ./input_images ./output_images
+python main.py -d -b -s ./input_images ./output_images
 ```
 
 Enhanced images will be saved as `enhanced_<original_filename>` in the output directory. The output directory is created automatically if it doesn't exist.
@@ -106,7 +106,7 @@ Enhanced images will be saved as `enhanced_<original_filename>` in the output di
 
 ```
 Batch-Image-Enhancer/
-├── src/
+├── util_fns/
 │   ├── input_loader.py         # Loads supported images from a directory
 │   ├── output_saver.py         # Saves processed images to the output directory
 │   ├── adjust_brightness.py    # Brightness and contrast adjustment

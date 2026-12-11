@@ -1,49 +1,50 @@
 import os
 import cv2
 import numpy as np
-from typing import Dict
+from typing import Dict, Iterator, Tuple
 from rich import print
 
-def load_images_from_directory(directory: str) -> Dict[str, np.ndarray]:
-    """
-    Loads all valid image files from a specified directory.
+SUPPORTED_EXTENSIONS = {'.jpg', '.jpeg', '.png', '.bmp', '.tiff'}
 
-    This function iterates through all files in the given directory,
-    filters for common image extensions (.png, .jpg, .jpeg, .bmp),
-    and returns a dictionary of successfully loaded images.
+
+def iter_images_from_directory(directory: str) -> Iterator[Tuple[str, np.ndarray]]:
+    """
+    Yields valid images from a directory one at a time.
+
+    Only files with a supported extension (.jpg, .jpeg, .png, .bmp, .tiff)
+    are read. Unreadable files are skipped with a warning.
 
     Args:
         directory (str): The path to the directory containing images.
 
-    Returns:
-        Dict[str, np.ndarray]: A dictionary of images formatted as:
-        {fileName: imageArray}
-        or an empty dict if no valid images.
+    Yields:
+        Tuple[str, np.ndarray]: (fileName, imageArray) for each loaded image.
     """
-    SUPPORTED_EXTENSIONS = {'.jpg', '.jpeg', '.png', '.bmp', '.tiff'}
-    images = {}
-
-    # Check if the provided path is actually a directory
     if not os.path.isdir(directory):
         print(f"Error: Directory not found at '{directory}'")
-        return {}
+        return
 
     print(f"Scanning for images in '{directory}'...")
-    for file in os.listdir(directory):
-        # Get the file name (as is)
-        # fileName = os.path.splitext(file)[0].lower()
-        # Get the file extension and convert to lower case
+    for file in sorted(os.listdir(directory)):
         extension = os.path.splitext(file)[1].lower()
+        if extension not in SUPPORTED_EXTENSIONS:
+            continue
 
-        if extension in SUPPORTED_EXTENSIONS:
-            # Create the file path
-            image_path = os.path.join(directory, file)
-            # Load the image
-            image = cv2.imread(image_path)
-            # Check if the image was loaded successfully
-            if image is not None:
-                images[file] = image
-            else:
-                print(f"Warning: Could not read file,\
-                       it might be corrupted: {image_path}")
-    return images
+        image_path = os.path.join(directory, file)
+        image = cv2.imread(image_path)
+        if image is None:
+            print(f"Warning: Could not read file, it might be corrupted: {image_path}")
+            continue
+        yield file, image
+
+
+def load_images_from_directory(directory: str) -> Dict[str, np.ndarray]:
+    """
+    Loads all valid images from a directory into memory at once.
+
+    Prefer iter_images_from_directory for large folders.
+
+    Returns:
+        Dict[str, np.ndarray]: {fileName: imageArray}, or an empty dict.
+    """
+    return dict(iter_images_from_directory(directory))
