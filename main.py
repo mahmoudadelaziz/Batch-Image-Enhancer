@@ -2,7 +2,12 @@
 import argparse
 import os
 import sys
-from typing import List, Tuple
+import time
+from typing import List, Optional, Set, Tuple
+
+from rich.console import Console
+from rich.progress import (BarColumn, MofNCompleteColumn, Progress,
+                           TextColumn, TimeElapsedColumn, TimeRemainingColumn)
 
 from util_fns.input_loader import find_image_files, load_image
 from util_fns.output_saver import OUTPUT_FORMATS, output_path, save_image
@@ -163,6 +168,35 @@ def choose_steps(parser: argparse.ArgumentParser,
     return args.ops
 
 
+def process_image(relative_path: str, args: argparse.Namespace,
+                  pipeline: list, used_paths: Set[str]) -> Optional[str]:
+    """
+    Loads, enhances and saves one image.
+
+    Returns:
+        Optional[str]: None on success, or the reason the image was skipped.
+    """
+    destination = output_path(relative_path, args.OutputDirectory, args.format)
+    # e.g. photo.png and photo.jpg would both become enhanced_photo.webp
+    if destination in used_paths:
+        return f"another image already saves to {destination}"
+    used_paths.add(destination)
+
+    image = load_image(os.path.join(args.SourceDirectory, relative_path))
+    if image is None:
+        return "could not read it (it might be corrupted)"
+    try:
+        for step in pipeline:
+            image = step(image)  # each step builds on the previous result
+    except ValueError as error:
+        # One bad image (e.g. smaller than the crop box) shouldn't stop
+        # the whole batch.
+        return str(error)
+    if not save_image(destination, image, args.quality):
+        return f"could not write {destination}"
+    return None
+
+
 def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
@@ -172,52 +206,41 @@ def main() -> None:
     except ValueError as error:
         parser.error(str(error))
 
+    console = Console()
     if not os.path.isdir(args.SourceDirectory):
-        sys.exit(f"Error: source directory '{args.SourceDirectory}' not found")
+        console.print(f"[red]Error:[/red] source directory "
+                      f"'{args.SourceDirectory}' not found")
+        sys.exit(1)
     if args.quality is not None and (args.format or "jpg") not in ("jpg", "webp"):
-        print("Note: --quality only affects JPEG and WebP files.")
+        console.print("Note: --quality only affects JPEG and WebP files.")
 
     files = find_image_files(args.SourceDirectory, args.recursive,
                              exclude=args.OutputDirectory)
-    print("Steps: " + " -> ".join(names))
-    print(f"Found {len(files)} image(s) in '{args.SourceDirectory}'.")
+    console.print("Steps: " + " -> ".join(names))
+    console.print(f"Found {len(files)} image(s) in '{args.SourceDirectory}'.")
 
     # Process one image at a time: load -> enhance -> save, to keep memory low.
     saved = skipped = 0
-    used_paths = set()
-    for relative_path in files:
-        destination = output_path(relative_path, args.OutputDirectory, args.format)
-        # e.g. photo.png and photo.jpg would both become enhanced_photo.webp
-        if destination in used_paths:
-            print(f"Skipped {relative_path}: another image already saves "
-                  f"to {destination}")
-            skipped += 1
-            continue
-        used_paths.add(destination)
+    used_paths: Set[str] = set()
+    started = time.perf_counter()
+    with Progress(TextColumn("Enhancing"), BarColumn(), MofNCompleteColumn(),
+                  TimeElapsedColumn(), TextColumn("left:"),
+                  TimeRemainingColumn(), console=console) as progress:
+        task = progress.add_task("enhance", total=len(files))
+        for relative_path in files:
+            problem = process_image(relative_path, args, pipeline, used_paths)
+            if problem:
+                # Printing through the progress console keeps the bar intact.
+                progress.console.print(f"[yellow]Skipped[/yellow] "
+                                       f"{relative_path}: {problem}")
+                skipped += 1
+            else:
+                saved += 1
+            progress.advance(task)
 
-        image = load_image(os.path.join(args.SourceDirectory, relative_path))
-        if image is None:
-            print(f"Skipped {relative_path}: could not read it "
-                  "(it might be corrupted)")
-            skipped += 1
-            continue
-        try:
-            for step in pipeline:
-                image = step(image)  # each step builds on the previous result
-        except ValueError as error:
-            # One bad image (e.g. smaller than the crop box) shouldn't
-            # stop the whole batch.
-            print(f"Skipped {relative_path}: {error}")
-            skipped += 1
-            continue
-        if not save_image(destination, image, args.quality):
-            print(f"Skipped {relative_path}: could not write {destination}")
-            skipped += 1
-            continue
-        saved += 1
-
-    print(f"Done: {saved} image(s) saved to '{args.OutputDirectory}'"
-          + (f", {skipped} skipped." if skipped else "."))
+    elapsed = time.perf_counter() - started
+    console.print(f"[green]Done:[/green] {saved} saved, {skipped} skipped "
+                  f"in {elapsed:.1f}s -> '{args.OutputDirectory}'")
     if skipped:
         sys.exit(1)
 
